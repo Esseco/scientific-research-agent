@@ -1,0 +1,29 @@
+__pycache__/
+*.py[cod]
+.venv/
+*.tmp
+
+# Local paths, assistant settings and vault data
+config.local.toml
+*.local.toml
+.env
+.env.*
+.obsidian/
+.codex/
+.omx/
+.legacy/
+/notes/
+/vault/
+/projects/
+
+# Codex sessions, drafts and progress may include private paths and IDs
+*.jsonl
+*.jsonl.gz
+sessions/
+state/
+处理进度/
+*.pending
+.archive.lock
+draft*.json
+*.draft.json
+drafts/

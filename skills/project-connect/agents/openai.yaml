@@ -1,0 +1,4 @@
+interface:
+  display_name: "Project Connect"
+  short_description: "Load a project's purpose, capabilities and key resources"
+  default_prompt: "Use $project-connect to load a read-only overview of the current project and its key resources."

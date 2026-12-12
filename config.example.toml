@@ -1,0 +1,16 @@
+# Optional Codex adapter. Example location: notes/scientific-research-agent/config.local.toml
+# Relative paths start at this file. Keep any existing progress directory.
+[paths]
+vault_root = ".."
+notes_root = "../projects"
+state_dir = "state"
+codex_sessions = "~/.codex/sessions"
+
+[settings]
+# Choose the local day for your notes. UTC works without an IANA database.
+timezone = "Asia/Shanghai"
+
+[limits]
+context_chars = 1600  # Project overview characters per read
+history_turns = 1     # Completed or interrupted turns per history batch
+history_chars = 12000 # Batch size in characters. Complete turns stay intact. Preview shows up to 4000.

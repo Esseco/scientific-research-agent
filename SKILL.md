@@ -37,6 +37,12 @@ When asked which projects used a method, encountered a problem or have comparabl
 
 Read the best matching section before making a claim. Keep the project, file, line and conditions with each finding. Results cover current overviews and flat topic, feature and method notes only. For missing or historical evidence, state the scope checked and follow a dated lead in the relevant project. Never infer scientific equivalence, approval or a live status from a search hit. See [retrieval and evaluation](docs/retrieval.md).
 
+### Calculation provenance
+
+When asked which code a calculation used, or which past runs to check after a change, follow [calculation provenance](docs/provenance.md). If a private `provenance.local.toml` and its snapshot exist beside the bound config, query `scripts/provenance.py --config "<path>" --run "<batch or archive digest>"` or `--job "<id>"`. For a fix use `--repo "<name>" --change "<commit>"` and narrow to one relevant `--file` if needed. Respect project limits. Use only the requested evidence. Never build a snapshot during a read-only question.
+
+State the project, epoch, input digest, mapped file coverage and evidence source. Separate compatible Git contents, recorded preparation, submission, actual runtime and verified outcomes. Keep variants and missing evidence visible. Never infer the running revision from HEAD, model metadata, a deployment, a nearby receipt or a nearest match. Verify the original logs or worker evidence before judging impact. A possible match grants no permission to rerun or change a result.
+
 ## Route by deliverable
 
 Use explicit scope, output owner, current task and inputs in order. A working directory is a hint. Separate reusable code, interfaces and tests from study-specific parameters, results and logs. Split mixed work by fact. Cite shared evidence in both projects when necessary.

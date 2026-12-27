@@ -6,6 +6,7 @@ __pycache__/
 # Local paths, assistant settings and vault data
 config.local.toml
 *.local.toml
+provenance*.index.json
 .env
 .env.*
 .obsidian/

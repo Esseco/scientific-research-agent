@@ -13,6 +13,9 @@ EMPTY_INDEX = "<!-- scientific-research-agent:empty-index -->"
 CURRENT = re.compile(r"^(?:当前进展|最近进展|当前状态|current status|current progress)(?:$|[：:（( ])", re.I)
 OVERVIEW = {"项目概况", "项目概述", "project overview"}
 SOURCE_HEADER = "> [!info]- 记录来源"
+ANSWER_DIRS = {"主题", "功能", "topics", "features", "methods"}
+HISTORY = re.compile(r"^(?:历史|旧版|已废弃|已作废|已被替代|已否定|思路怎么变的|关键变化与验证|当日早期记录|"
+                     r"history\b|archived?\b|deprecated\b|superseded\b|rejected\b|withdrawn\b)", re.I)
 
 
 def unwrap_sources(lines):
@@ -34,7 +37,7 @@ def body_start(lines):
     return 0
 
 
-def prose_lines(lines, first):
+def prose_lines(lines, first, *, include_quotes=False):
     """Yield unquoted Markdown outside comments and code blocks."""
     fence = None
     comment_end = None
@@ -53,7 +56,11 @@ def prose_lines(lines, first):
             marker = opening[1]
             fence = marker[0] + "{" + str(len(marker)) + ",}"
             continue
-        if line.startswith(("    ", "\t")) or line.lstrip().startswith(">"):
+        if line.startswith(("    ", "\t")):
+            continue
+        if line.lstrip().startswith(">"):
+            if include_quotes:
+                yield i, line
             continue
         comment = re.search(r"<!--|%%", line)
         if comment:
@@ -456,6 +463,14 @@ def connect_projects(index, text, queries, max_chars):
     return "\n".join(blocks)
 
 
+def log_patterns(query):
+    # Keep numbered labels such as "Epoch 2" together. Job 123 must not match 1234.
+    for word in re.findall(r"[^\W\d_]+[ \t]+\d+(?!\S)|\S+", project_key(query)):
+        prefix = r"(?<!\d)" if word.isdecimal() else ""
+        suffix = r"(?!\d)" if word[-1].isdecimal() else ""
+        yield re.compile(prefix + r"[ \t]+".join(map(re.escape, word.split())) + suffix)
+
+
 def lookup(index, text, note, query, day, limit):
     """Find candidates in flat topic names and one day's visible task headings and sources."""
     folder = note.parent
@@ -511,6 +526,128 @@ def lookup(index, text, note, query, day, limit):
     return "\n".join(rows)
 
 
+def answer_files(overview):
+    """Only the registered overview and its flat topic and feature notes."""
+    yield overview
+    for folder in sorted(overview.parent.iterdir()):
+        if folder.name.casefold() not in ANSWER_DIRS or not folder.is_dir():
+            continue
+        if folder.resolve() != folder:
+            raise ValueError("Refusing a redirected topic or feature folder")
+        for path in sorted(folder.glob("*.md")):
+            if not path.name.startswith((".", "_")) and path.resolve() == path and path.is_file():
+                yield path
+
+
+def without_links(line, replacement=""):
+    return re.sub(r"\[\[[^\]]+\]\]|\[[^\]]*\]\([^)]+\)", replacement, line)
+
+
+def inactive(lines, first):
+    return any(re.match(r"""^(?:lifecycle|status):\s*["']?(?:archived|retired|deprecated|superseded|draft|"""
+                        r"""rejected|withdrawn|obsolete|已废弃|已作废|已被替代|已否定|草稿)\b""", line, re.I)
+               for line in lines[:first])
+
+
+def current_rows(lines, first, *, include_quotes=False):
+    """Use the same section boundaries for ordinary prose and explicit decisions."""
+    title, hidden, section = "", 0, -1
+    for i, line in prose_lines(lines, first, include_quotes=include_quotes):
+        if lines[i].strip() == "<!-- more -->":
+            break
+        heading = re.match(r" {0,3}(#{1,6})[ \t]+(.+)", line)
+        if heading:
+            level = len(heading[1])
+            if hidden and level > hidden:
+                continue
+            title, section = heading[2].strip(), i
+            hidden = level if HISTORY.match(title) else 0
+            continue
+        if not hidden:
+            yield i, line, title, section
+
+
+def current_lines(path, *, lines=None, managed=()):
+    """Yield visible answers with their own heading, without history or navigation links."""
+    if lines is None:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    first = body_start(lines)
+    if inactive(lines, first):
+        return
+    previous = None
+    for i, line, title, section in current_rows(lines, first):
+        if section in managed or not line.strip() or line.startswith(("来源：", "|", "$$")):
+            continue
+        plain = without_links(line).strip(" -*·\t")
+        if plain:
+            yield title, i + 1, line.strip(), project_key(plain), section != previous
+            previous = section
+
+
+def answer_hits(overview, query):
+    """Prefer a named answer to incidental mentions. Do not combine unrelated lines."""
+    patterns = list(log_patterns(query))
+    if not patterns:
+        raise ValueError("Supply a short question key for --recall")
+    key = project_key(query)
+    best, hits = 0, []
+    for path in answer_files(overview):
+        for title, number, line, plain, opening in current_lines(path):
+            heading = project_key(title)
+            label = project_key(path.stem) + " " + heading
+            if opening and heading == key:
+                rank = 3
+            elif opening and all(p.search(label) for p in patterns):
+                rank = 2
+            elif all(p.search(plain) or p.search(label) for p in patterns):
+                rank = 1
+            else:
+                continue
+            if rank > best:
+                best, hits = rank, []
+            if rank == best and len(hits) < 3:
+                location = f"{path.relative_to(overview.parent).as_posix()} L{number}"
+                hits.append((location + (f" · {title}" if title else ""), line))
+    return hits
+
+
+def reader_modules():
+    if __package__:
+        from . import decisions, retrieval, terminology
+    else:
+        import sys
+        # Isolated Python (-I) omits the entry script's directory.
+        folder = str(Path(__file__).resolve().parent)
+        if folder not in sys.path:
+            sys.path.insert(0, folder)
+        import decisions, retrieval, terminology
+    return decisions, retrieval, terminology
+
+
+def recall(overview, query, limit=480, *, glossary=None):
+    """Use the same status-aware path for the library and the CLI."""
+    _, retrieval, _ = reader_modules()
+    return retrieval.recall(overview, query, glossary or {}, limit)
+
+
+def retrieval_targets(index, text, scope):
+    """Resolve all names before reading passages. Never widen a failed scope."""
+    targets, _ = project_targets(index, text)
+    selected = {}
+    for name in scope or ():
+        matches, _ = project_targets(index, text, name)
+        selected.update(matches)
+    if scope is None:
+        selected = targets
+    root = index.resolve().parent
+    for path in selected:
+        if path.parent == root or sum(p.parent == path.parent for p in targets) != 1:
+            raise ValueError("Retrieval needs a project-specific directory")
+        if any(p.parent.parent == path.parent and p.parent.name.casefold() in ANSWER_DIRS for p in targets):
+            raise ValueError("A topic or feature folder belongs to another registered project")
+    return selected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("note", nargs="?", type=Path, help="Markdown note or folder containing README.md")
@@ -522,25 +659,43 @@ def main():
     action.add_argument("--check", action="store_true", help="Check project aliases and overview paths")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--connect", action="store_true", help="Load only project purpose and navigation")
-    mode.add_argument("--lookup", nargs="?", const="", help="Find topic files or task headings by literal terms")
+    mode.add_argument("--recall", help="Find a current answer in one project's overview, topics and features")
+    mode.add_argument("--discover", help="Find ranked passages across registered projects (current notes only)")
+    mode.add_argument("--experience", help="Find a few scoped method or risk leads for a substantive task")
+    mode.add_argument("--decision", nargs="?", const="", metavar="ID", help="List decisions or show one revision history")
+    parser.add_argument("--scope", nargs="+", metavar="NAME", help="Limit discovery or experience to these projects")
+    parser.add_argument("--top-k", type=int, choices=range(1, 11), help="Discovery result count (default 5)")
+    parser.add_argument("--related", action="store_true", help="Include explicitly related terms in discovery")
+    mode.add_argument("--lookup", nargs="?", const="", help="Find topic names or dated task evidence by literal terms")
     parser.add_argument("--date", help="Include one local daily log in --lookup (YYYY-MM-DD)")
     mode.add_argument("--outline", action="store_true", help="Show headings with line numbers")
     mode.add_argument("--section", help="Exact heading or a unique substring, ignoring case")
     parser.add_argument("--from-line", type=int, help="Start at this one-based source line")
     parser.add_argument("--max-chars", type=int, help="Override the context budget for this read")
     args = parser.parse_args()
+    if args.discover is not None:
+        if args.check or args.project or args.workspace or args.from_line is not None:
+            parser.error("--discover uses --scope for projects and does not support --check or --from-line")
+    elif args.top_k is not None or args.related:
+        parser.error("--top-k and --related require --discover")
+    if args.experience is not None and (args.check or args.from_line is not None):
+        parser.error("--experience cannot be combined with --check or --from-line")
+    if args.scope and args.experience is None and args.discover is None:
+        parser.error("--scope requires --discover or --experience")
     if args.connect and (args.check or args.from_line is not None):
         parser.error("--connect is a read-only project introduction, not a check or continuation")
     if args.menu and not args.connect:
         parser.error("--menu requires --connect")
     if args.date is not None and args.lookup is None:
         parser.error("--date requires --lookup")
-    if args.lookup is not None and (not (args.project or args.workspace) or args.from_line is not None):
-        parser.error("--lookup requires one project or workspace and does not use --from-line")
+    if args.lookup is not None or args.recall is not None or args.decision is not None:
+        if not (args.project or args.workspace) or args.from_line is not None:
+            parser.error("--lookup, --recall and --decision require one project or workspace and do not use --from-line")
     if not args.connect and len(args.project or []) > 1:
         parser.error("Multiple projects require --connect")
     if args.connect and not args.menu and args.project is None and args.workspace is None:
         args.workspace = Path.cwd()
+    config = {}
     if args.config:
         import tomllib
         try:
@@ -584,11 +739,34 @@ def main():
                 raise
             # Keep stdout reserved for connected context on automatic lookup.
             parser.exit(2, f"{error}\n{project_menu(index, text)}\n")
+        if any(value is not None for value in (args.recall, args.discover, args.experience, args.decision)):
+            decisions, retrieval, terminology = reader_modules()
+            scope = args.project if args.recall is not None or args.decision is not None else args.scope
+            targets = retrieval_targets(index, text, scope)
+            if args.decision is not None:
+                print(decisions.history(note, args.decision, args.max_chars))
+                return
+            glossary = terminology.for_config(args.config)
+            if args.experience is not None:
+                if args.project and note not in targets:
+                    raise ValueError("Include the focus project in --scope")
+                focus = targets[note] if args.project else None
+                print(retrieval.experience(targets, focus, args.experience, glossary, args.max_chars))
+                return
+            if args.recall is not None:
+                print(retrieval.recall(note, args.recall, glossary, min(480, args.max_chars)))
+                return
+            hits = retrieval.search(targets, args.discover, glossary, top_k=args.top_k or 5, related=args.related)
+            print(retrieval.render(hits, len(targets), min(1200, args.max_chars)))
+            return
         if args.lookup is not None:
             print(lookup(index, text, note, args.lookup, args.date, min(600, args.max_chars)))
             return
         if args.project is not None:
             text = note.read_text(encoding="utf-8-sig")
+            if not (args.section or args.outline or args.from_line) and "[!decision]" in text.casefold():
+                decisions, _, _ = reader_modules()
+                text = decisions.summary(text, note.name)
         # Keep the project table visible even when the index outgrows the first page.
         home = args.project is None and note.name.casefold() == "readme.md"
         if args.max_chars < len(header) + 160:

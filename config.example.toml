@@ -1,5 +1,7 @@
 # Optional Codex adapter. Example location: notes/scientific-research-agent/config.local.toml
 # Relative paths start at this file. Keep any existing progress directory.
+# Optional: put terminology.toml next to the private config for read-only search.
+# See docs/retrieval.md. Existing settings require no migration.
 [paths]
 vault_root = ".."
 notes_root = "../projects"

@@ -477,6 +477,68 @@ class PortableWorkspaceTests(unittest.TestCase):
         self.assertNotEqual(checked.returncode, 0)
         self.assertIn("missing.md", checked.stderr)
 
+    def test_recall_prefers_the_named_feature_over_an_overview_mention(self):
+        self.note.write_text("# Study\n## 当前进展\nSee [[功能/Model#Score rule|Score rule]].\n"
+                             "## 下一步\nCompare the held-out batch.\n<!-- more -->\n"
+                             "## 下一步\nOld batch.\n", encoding="utf8")
+        folder = self.note.parent / "功能"
+        folder.mkdir()
+        (folder / "Model.md").write_text(
+            "# Model\n### Score rule\nPower defaults to 2.\n#### Worked example\n"
+            "Power was set to 1 for this example.\n## 历史\n### Score rule\nOutdated\n",
+            encoding="utf8")
+        for subfolder in ("日志", "data", "论文"):
+            directory = self.note.parent / subfolder
+            directory.mkdir()
+            (directory / "2026-06-18.md").write_bytes(b"\xff")
+        before = {p: p.stat().st_mtime_ns for p in self.root.rglob("*")}
+        args = ["--project", "材料", "--recall"]
+        answer = self.cli(*args, "score RULE")
+        self.assertEqual(answer.returncode, 0, answer.stderr)
+        self.assertIn("功能/Model.md L3", answer.stdout)
+        self.assertIn("Power defaults to 2.", answer.stdout)
+        for hidden in ("Outdated", "See [[", "this example"):
+            self.assertNotIn(hidden, answer.stdout)
+        step = self.cli(*args, "下一步").stdout
+        self.assertIn("Compare the held-out batch", step)
+        self.assertNotIn("Old batch", step)
+        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in self.root.rglob("*")})
+
+    def test_recall_scopes_terms_and_reports_ties_without_merging_answers(self):
+        self.note.write_text("# Study\n## Current status\nCell A uses Epoch 2 with one model.\n"
+                             "Cell B uses Epoch 20 with four models.\n"
+                             "> hidden\n~~~\n## hidden\nfenced\n~~~\n<!-- hidden -->\n", encoding="utf8")
+        topics = self.note.parent / "topics"
+        topics.mkdir()
+        for name in ("Film", "Powder"):
+            (topics / f"{name}.md").write_text(
+                f"## Cutoff\n{name} private answer\n", encoding="utf8")
+        (topics / "Old.md").write_text("---\nlifecycle: archived\n---\n## Cutoff\nRetired\n", encoding="utf8")
+        args = ["--project", "材料", "--recall"]
+        found = self.cli(*args, "Cell Epoch 2").stdout
+        self.assertIn("one model", found)
+        self.assertNotIn("four models", found)
+        choices = self.cli(*args, "Cutoff").stdout
+        self.assertIn("Film.md", choices)
+        self.assertIn("Powder.md", choices)
+        self.assertNotIn("private answer", choices)
+        self.assertNotIn("Old.md", choices)
+        self.assertIn("Film private answer", self.cli(*args, "Film Cutoff").stdout)
+        for query in ("hidden", "one four", "Retired"):
+            self.assertIn("No current match", self.cli(*args, query).stdout)
+        self.assertNotEqual(self.cli("--recall", "Cutoff").returncode, 0)
+        self.assertNotEqual(self.cli(*args, "Cutoff", "--connect").returncode, 0)
+
+    def test_recall_limits_output_and_does_not_mix_registered_projects(self):
+        folder = self.note.parent / "features"
+        folder.mkdir()
+        (folder / "Metric.md").write_text("# Metric\n## Stretch\n" + "long " * 500, encoding="utf8")
+        run = self.cli("--project", "材料", "--recall", "Stretch", "--max-chars", "160")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("Metric.md L3", run.stdout)
+        self.assertLessEqual(len(run.stdout.strip()), 160)
+        self.assertIn("No current match", self.cli("--project", "Repo", "--recall", "Stretch").stdout)
+
     def test_lookup_returns_only_project_topic_names_and_one_days_task_locations(self):
         folder = self.note.parent
         topics = folder / "主题"

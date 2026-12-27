@@ -1,0 +1,29 @@
+# Fictional study vocabulary for the offline benchmark.
+[terms.fps]
+canonical = "FPS"
+aliases = ["Farthest Point Sampling", "最远点采样", "最远点抽样"]
+related = ["多样性采样"]
+
+[terms.md]
+canonical = "MD"
+aliases = ["Molecular Dynamics", "分子动力学"]
+
+[terms.hull]
+canonical = "Convex Hull"
+aliases = ["凸包"]
+
+[terms.finetuning]
+canonical = "Fine-tuning"
+aliases = ["微调", "Finetuning"]
+
+[terms.qbc]
+canonical = "QBC"
+aliases = ["Query by Committee", "委员会查询"]
+
+[terms.neb]
+canonical = "NEB"
+aliases = ["Nudged Elastic Band", "弹性带法"]
+
+[terms.dos]
+canonical = "DOS"
+aliases = ["Density of States", "态密度"]
